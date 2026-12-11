@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.47](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.46...v0.2.47) (2026-12-11)
+
+
+### Bug Fixes
+
+* update go toolchain directive to v1.27.5 ([#342](https://github.com/d0ugal/terraform-provider-garage/issues/342)) ([2cd554e](https://github.com/d0ugal/terraform-provider-garage/commit/2cd554e0f0c72c12300e0596858184d567b118ee))
+* update google.golang.org/genproto/googleapis/rpc digest to ec42e8b ([#340](https://github.com/d0ugal/terraform-provider-garage/issues/340)) ([75ba8fb](https://github.com/d0ugal/terraform-provider-garage/commit/75ba8fb3d71491ef2179f716ba064348486bc820))
+* update module golang.org/x/mod to v0.44.0 ([#345](https://github.com/d0ugal/terraform-provider-garage/issues/345)) ([6cc8740](https://github.com/d0ugal/terraform-provider-garage/commit/6cc874044334ec8a286f16672cb6bcf5f3e968ca))
+* update module golang.org/x/net to v0.64.0 ([#343](https://github.com/d0ugal/terraform-provider-garage/issues/343)) ([7af7992](https://github.com/d0ugal/terraform-provider-garage/commit/7af7992f0ba23b2459c64f91bc453d4c04cbfef6))
+* update module golang.org/x/net to v0.65.0 ([#346](https://github.com/d0ugal/terraform-provider-garage/issues/346)) ([37a32f8](https://github.com/d0ugal/terraform-provider-garage/commit/37a32f82026b3760fe7e44fd3b5e8c515c99f0b7))
+* update module golang.org/x/tools to v0.54.0 ([#349](https://github.com/d0ugal/terraform-provider-garage/issues/349)) ([79fafa4](https://github.com/d0ugal/terraform-provider-garage/commit/79fafa4d09ec15ee3b9608ad70d4df63dfb8e71c))
+* update module google.golang.org/grpc to v1.85.1 ([#344](https://github.com/d0ugal/terraform-provider-garage/issues/344)) ([d06d82d](https://github.com/d0ugal/terraform-provider-garage/commit/d06d82d5f272efb1f22c7a9d7cfbfa6af195806e))
+* update module google.golang.org/grpc to v1.86.0 ([#350](https://github.com/d0ugal/terraform-provider-garage/issues/350)) ([3e4e4d9](https://github.com/d0ugal/terraform-provider-garage/commit/3e4e4d9524ea3024909ab284838d037697fc7b6e))
+
 ## [0.2.46](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.45...v0.2.46) (2026-12-02)
 
 
