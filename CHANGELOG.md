@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.48](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.47...v0.2.48) (2026-12-14)
+
+
+### Bug Fixes
+
+* update google.golang.org/genproto/googleapis/rpc digest to 5f09e1c ([#352](https://github.com/d0ugal/terraform-provider-garage/issues/352)) ([b98b9c4](https://github.com/d0ugal/terraform-provider-garage/commit/b98b9c4050572f0ebff4886501875ef7c9c4d875))
+
 ## [0.2.47](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.46...v0.2.47) (2026-12-11)
 
 
