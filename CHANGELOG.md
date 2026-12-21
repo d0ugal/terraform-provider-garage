@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.49](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.48...v0.2.49) (2026-12-21)
+
+
+### Bug Fixes
+
+* update google.golang.org/genproto/googleapis/rpc digest to 6871568 ([#359](https://github.com/d0ugal/terraform-provider-garage/issues/359)) ([66887c9](https://github.com/d0ugal/terraform-provider-garage/commit/66887c9fbb286b7ea01bcaf0b434011678c26b42))
+* update module github.com/hashicorp/hcl/v2 to v2.26.0 ([#356](https://github.com/d0ugal/terraform-provider-garage/issues/356)) ([f4414fc](https://github.com/d0ugal/terraform-provider-garage/commit/f4414fcd70bf687b3ffab577bf9d7b41417fbf04))
+* update module github.com/zclconf/go-cty to v1.20.1 ([#354](https://github.com/d0ugal/terraform-provider-garage/issues/354)) ([b745571](https://github.com/d0ugal/terraform-provider-garage/commit/b7455717e405c52820d062a3bda3cd0d77008b13))
+
 ## [0.2.48](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.47...v0.2.48) (2026-12-14)
 
 
