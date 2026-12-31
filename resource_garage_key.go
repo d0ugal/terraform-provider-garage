@@ -105,23 +105,37 @@ func resourceGarageKeyRead(ctx context.Context, d *schema.ResourceData, m interf
 }
 
 func resourceGarageKeyUpdate(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
-	// Garage doesn't support updating key names, so we recreate if name changes
-	if d.HasChange("name") {
-		// Delete and recreate
-		diags := resourceGarageKeyDelete(ctx, d, m)
-		if diags.HasError() {
-			return diags
-		}
+	if !d.HasChange("name") {
+		return nil
+	}
 
-		return resourceGarageKeyCreate(ctx, d, m)
+	client := m.(*GarageClient)
+
+	body := garage.NewUpdateKeyRequestBody()
+	body.SetName(d.Get("name").(string))
+
+	// Rename in place, so the key ID and secret stay the same.
+	_, resp, err := client.Client.AccessKeyAPI.UpdateKey(ctx).Id(d.Id()).UpdateKeyRequestBody(*body).Execute()
+	if resp != nil && resp.Body != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+
+	if err != nil {
+		return diag.FromErr(fmt.Errorf("failed to rename key: %w", err))
 	}
 
 	return nil
 }
 
 func resourceGarageKeyDelete(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
-	// Note: Garage API doesn't have a delete key endpoint in v1
-	// We'll just remove from state
+	client := m.(*GarageClient)
+
+	resp, err := client.Client.AccessKeyAPI.DeleteKey(ctx).Id(d.Id()).Execute()
+	if err := deleteError(resp, err); err != nil {
+		return diag.FromErr(fmt.Errorf("failed to delete key: %w", err))
+	}
+
 	d.SetId("")
+
 	return nil
 }
