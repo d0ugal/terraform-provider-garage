@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/xml"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	garage "git.deuxfleurs.fr/garage-sdk/garage-admin-sdk-golang"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -168,7 +165,7 @@ func resourceGarageBucketCreate(ctx context.Context, d *schema.ResourceData, m i
 
 	// Set expiration policy if specified
 	if expirationDays, ok := d.GetOk("expiration_days"); ok && expirationDays.(int) > 0 {
-		if err := setBucketLifecyclePolicy(ctx, client, bucket.Id, expirationDays.(int)); err != nil {
+		if err := setBucketExpiration(ctx, client, bucket.Id, expirationDays.(int)); err != nil {
 			return diag.FromErr(fmt.Errorf("failed to set expiration policy: %w", err))
 		}
 
@@ -253,17 +250,8 @@ func resourceGarageBucketRead(ctx context.Context, d *schema.ResourceData, m int
 		}
 	}
 
-	// Read expiration policy if it exists
-	expirationDays, err := getBucketLifecyclePolicy(ctx, client, bucket.Id)
-	if err == nil && expirationDays > 0 {
-		if err := d.Set("expiration_days", expirationDays); err != nil {
-			return diag.FromErr(err)
-		}
-	} else if d.HasChange("expiration_days") {
-		// If expiration_days was removed, clear it
-		if err := d.Set("expiration_days", 0); err != nil {
-			return diag.FromErr(err)
-		}
+	if err := d.Set("expiration_days", bucketExpirationDays(bucket.LifecycleRules)); err != nil {
+		return diag.FromErr(err)
 	}
 
 	return nil
@@ -334,18 +322,16 @@ func resourceGarageBucketUpdate(ctx context.Context, d *schema.ResourceData, m i
 		}()
 	}
 
-	// Handle expiration policy changes
+	if d.HasChange("global_alias") {
+		oldAlias, newAlias := d.GetChange("global_alias")
+		if err := renameBucketAlias(ctx, client, bucketID, oldAlias.(string), newAlias.(string)); err != nil {
+			return diag.FromErr(err)
+		}
+	}
+
 	if d.HasChange("expiration_days") {
-		expirationDays := d.Get("expiration_days").(int)
-		if expirationDays > 0 {
-			if err := setBucketLifecyclePolicy(ctx, client, bucketID, expirationDays); err != nil {
-				return diag.FromErr(fmt.Errorf("failed to update expiration policy: %w", err))
-			}
-		} else {
-			// Remove lifecycle policy if expiration_days is 0 or removed
-			if err := deleteBucketLifecyclePolicy(ctx, client, bucketID); err != nil {
-				return diag.FromErr(fmt.Errorf("failed to remove expiration policy: %w", err))
-			}
+		if err := setBucketExpiration(ctx, client, bucketID, d.Get("expiration_days").(int)); err != nil {
+			return diag.FromErr(fmt.Errorf("failed to update expiration policy: %w", err))
 		}
 	}
 
@@ -353,248 +339,90 @@ func resourceGarageBucketUpdate(ctx context.Context, d *schema.ResourceData, m i
 }
 
 func resourceGarageBucketDelete(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
-	// Note: Garage API v1 doesn't have a delete bucket endpoint
-	// We'll just remove from state
+	client := m.(*GarageClient)
+
+	// Garage refuses to delete a bucket that still holds objects.
+	resp, err := client.Client.BucketAPI.DeleteBucket(ctx).Id(d.Id()).Execute()
+	if err := deleteError(resp, err); err != nil {
+		return diag.FromErr(fmt.Errorf("failed to delete bucket: %w", err))
+	}
+
 	d.SetId("")
+
 	return nil
 }
 
-// LifecycleConfiguration represents an S3 bucket lifecycle configuration.
-type LifecycleConfiguration struct {
-	XMLName xml.Name `xml:"LifecycleConfiguration"`
-	Rules   []Rule   `xml:"Rule"`
-}
+// expirationRuleID identifies the lifecycle rule managed by expiration_days.
+const expirationRuleID = "expire-after-days"
 
-type Rule struct {
-	ID         string      `xml:"ID"`
-	Status     string      `xml:"Status"`
-	Filter     *Filter     `xml:"Filter,omitempty"`
-	Expiration *Expiration `xml:"Expiration,omitempty"`
-}
+// setBucketExpiration replaces the bucket's lifecycle rules. Zero days removes them.
+func setBucketExpiration(ctx context.Context, client *GarageClient, bucketID string, days int) error {
+	rules := []garage.LifecycleRule{}
 
-type Filter struct {
-	Prefix string `xml:"Prefix"`
-}
+	if days > 0 {
+		expiration := garage.NewLifecycleExpiration()
+		expiration.SetDays(int64(days))
 
-type Expiration struct {
-	Days int `xml:"Days"`
-}
-
-// setBucketLifecyclePolicy sets the lifecycle expiration policy for a bucket using S3-compatible API
-func setBucketLifecyclePolicy(ctx context.Context, client *GarageClient, bucketID string, expirationDays int) error {
-	// Get bucket info to find the bucket alias/name
-	bucket, resp, err := client.Client.BucketAPI.GetBucketInfo(ctx).Id(bucketID).Execute()
-	if err != nil {
-		return fmt.Errorf("failed to get bucket info: %w", err)
+		rule := garage.NewLifecycleRule("Enabled")
+		rule.ID = expirationRuleID
+		rule.SetExpiration(*expiration)
+		rules = append(rules, *rule)
 	}
-	defer func() {
+
+	body := garage.NewUpdateBucketRequestBody()
+	body.SetLifecycleRules(rules)
+
+	_, resp, err := client.Client.BucketAPI.UpdateBucket(ctx).Id(bucketID).UpdateBucketRequestBody(*body).Execute()
+	if resp != nil && resp.Body != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
+
+	return err
+}
+
+// bucketExpirationDays returns the days of the managed expiration rule, or zero.
+func bucketExpirationDays(rules []garage.LifecycleRule) int {
+	for _, rule := range rules {
+		if id, _ := rule.ID.(string); id != expirationRuleID {
+			continue
+		}
+
+		expiration := rule.GetExpiration()
+
+		return int(expiration.GetDays())
+	}
+
+	return 0
+}
+
+// renameBucketAlias adds the new global alias before removing the old one, so the
+// bucket is never left without a name.
+func renameBucketAlias(ctx context.Context, client *GarageClient, bucketID, oldAlias, newAlias string) error {
+	if newAlias != "" {
+		alias := garage.BucketAliasEnumOneOfAsBucketAliasEnum(garage.NewBucketAliasEnumOneOf(bucketID, newAlias))
+
+		_, resp, err := client.Client.BucketAliasAPI.AddBucketAlias(ctx).BucketAliasEnum(alias).Execute()
 		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
-	}()
 
-	// Get bucket name (alias)
-	bucketName := bucketID
-	if len(bucket.GlobalAliases) > 0 {
-		bucketName = bucket.GlobalAliases[0]
-	}
-
-	// Construct S3 endpoint URL (Garage S3 API typically uses port 3900)
-	// Replace admin port (3903) with S3 port (3900)
-	s3URL := fmt.Sprintf("%s://%s/%s?lifecycle",
-		client.Client.GetConfig().Scheme,
-		replacePort(client.Client.GetConfig().Host, 3900),
-		bucketName)
-
-	// Create lifecycle configuration XML
-	lifecycleConfig := LifecycleConfiguration{
-		Rules: []Rule{
-			{
-				ID:     "expire-after-days",
-				Status: "Enabled",
-				Expiration: &Expiration{
-					Days: expirationDays,
-				},
-			},
-		},
-	}
-
-	xmlData, err := xml.MarshalIndent(lifecycleConfig, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal lifecycle config: %w", err)
-	}
-
-	// Create HTTP request
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s3URL, bytes.NewReader(xmlData))
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/xml")
-	// Use admin token for authorization (Garage may accept this for S3 API too)
-	if authHeader, ok := client.Client.GetConfig().DefaultHeader["Authorization"]; ok {
-		req.Header.Set("Authorization", authHeader)
-	}
-
-	// Execute request
-	httpClient := &http.Client{}
-
-	resp, err = httpClient.Do(req)
-	if err != nil || resp == nil {
-		return fmt.Errorf("failed to execute request: %w", err)
-	}
-
-	defer func() {
-		if resp.Body != nil {
-			_ = resp.Body.Close()
+		if err != nil {
+			return fmt.Errorf("failed to add alias %q: %w", newAlias, err)
 		}
-	}()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	return nil
-}
+	if oldAlias != "" {
+		alias := garage.BucketAliasEnumOneOfAsBucketAliasEnum(garage.NewBucketAliasEnumOneOf(bucketID, oldAlias))
 
-// getBucketLifecyclePolicy retrieves the lifecycle expiration policy for a bucket
-func getBucketLifecyclePolicy(ctx context.Context, client *GarageClient, bucketID string) (int, error) {
-	// Get bucket info to find the bucket alias/name
-	bucket, resp, err := client.Client.BucketAPI.GetBucketInfo(ctx).Id(bucketID).Execute()
-	if err != nil {
-		return 0, fmt.Errorf("failed to get bucket info: %w", err)
-	}
-	defer func() {
+		_, resp, err := client.Client.BucketAliasAPI.RemoveBucketAlias(ctx).BucketAliasEnum(alias).Execute()
 		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
-	}()
 
-	// Get bucket name (alias)
-	bucketName := bucketID
-	if len(bucket.GlobalAliases) > 0 {
-		bucketName = bucket.GlobalAliases[0]
-	}
-
-	// Construct S3 endpoint URL
-	s3URL := fmt.Sprintf("%s://%s/%s?lifecycle",
-		client.Client.GetConfig().Scheme,
-		replacePort(client.Client.GetConfig().Host, 3900),
-		bucketName)
-
-	// Create HTTP request
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s3URL, nil)
-	if err != nil {
-		return 0, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	// Use admin token for authorization
-	if authHeader, ok := client.Client.GetConfig().DefaultHeader["Authorization"]; ok {
-		req.Header.Set("Authorization", authHeader)
-	}
-
-	// Execute request
-	httpClient := &http.Client{}
-
-	resp, err = httpClient.Do(req)
-	if err != nil || resp == nil {
-		return 0, fmt.Errorf("failed to execute request: %w", err)
-	}
-
-	defer func() {
-		if resp.Body != nil {
-			_ = resp.Body.Close()
+		if err != nil {
+			return fmt.Errorf("failed to remove alias %q: %w", oldAlias, err)
 		}
-	}()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return 0, nil // No lifecycle policy set
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-	}
-
-	// Parse XML response
-	var lifecycleConfig LifecycleConfiguration
-	if err := xml.NewDecoder(resp.Body).Decode(&lifecycleConfig); err != nil {
-		return 0, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	// Extract expiration days from first rule
-	if len(lifecycleConfig.Rules) > 0 && lifecycleConfig.Rules[0].Expiration != nil {
-		return lifecycleConfig.Rules[0].Expiration.Days, nil
-	}
-
-	return 0, nil
-}
-
-// deleteBucketLifecyclePolicy removes the lifecycle policy from a bucket
-func deleteBucketLifecyclePolicy(ctx context.Context, client *GarageClient, bucketID string) error {
-	// Get bucket info to find the bucket alias/name
-	bucket, resp, err := client.Client.BucketAPI.GetBucketInfo(ctx).Id(bucketID).Execute()
-	if err != nil {
-		return fmt.Errorf("failed to get bucket info: %w", err)
-	}
-	defer func() {
-		if resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	// Get bucket name (alias)
-	bucketName := bucketID
-	if len(bucket.GlobalAliases) > 0 {
-		bucketName = bucket.GlobalAliases[0]
-	}
-
-	// Construct S3 endpoint URL
-	s3URL := fmt.Sprintf("%s://%s/%s?lifecycle",
-		client.Client.GetConfig().Scheme,
-		replacePort(client.Client.GetConfig().Host, 3900),
-		bucketName)
-
-	// Create HTTP request
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s3URL, nil)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	// Use admin token for authorization
-	if authHeader, ok := client.Client.GetConfig().DefaultHeader["Authorization"]; ok {
-		req.Header.Set("Authorization", authHeader)
-	}
-
-	// Execute request
-	httpClient := &http.Client{}
-
-	resp, err = httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to execute request: %w", err)
-	}
-
-	defer func() {
-		if resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
 	return nil
-}
-
-// replacePort replaces the port in a host string (e.g., "127.0.0.1:3903" -> "127.0.0.1:3900")
-func replacePort(host string, newPort int) string {
-	// Simple implementation - if host contains a port, replace it
-	// Otherwise, append the new port
-	for i := len(host) - 1; i >= 0; i-- {
-		if host[i] == ':' {
-			return host[:i+1] + strconv.Itoa(newPort)
-		}
-	}
-
-	return host + ":" + strconv.Itoa(newPort)
 }
