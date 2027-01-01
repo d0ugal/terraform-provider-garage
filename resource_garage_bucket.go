@@ -9,6 +9,7 @@ import (
 	garage "git.deuxfleurs.fr/garage-sdk/garage-admin-sdk-golang"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 func resourceGarageBucket() *schema.Resource {
@@ -18,12 +19,12 @@ func resourceGarageBucket() *schema.Resource {
 		UpdateContext: resourceGarageBucketUpdate,
 		DeleteContext: resourceGarageBucketDelete,
 		Importer:      &schema.ResourceImporter{},
+		CustomizeDiff: checkWebsiteDocuments,
 		Schema: map[string]*schema.Schema{
 			"id": {
 				Type:        schema.TypeString,
-				Optional:    true,
 				Computed:    true,
-				Description: "The bucket ID (computed if not provided)",
+				Description: "The bucket ID",
 			},
 			"global_alias": {
 				Type:        schema.TypeString,
@@ -41,19 +42,22 @@ func resourceGarageBucket() *schema.Resource {
 				Description: "Number of objects in this bucket",
 			},
 			"expiration_days": {
-				Type:        schema.TypeInt,
-				Optional:    true,
-				Description: "Number of days after which objects in this bucket will be automatically deleted. Set to 0 to disable expiration.",
+				Type:             schema.TypeInt,
+				Optional:         true,
+				ValidateDiagFunc: validation.ToDiagFunc(validation.IntAtLeast(0)),
+				Description:      "Number of days after which objects in this bucket will be automatically deleted. Set to 0 to disable expiration.",
 			},
 			"max_size": {
-				Type:        schema.TypeInt,
-				Optional:    true,
-				Description: "Maximum size quota for this bucket",
+				Type:             schema.TypeInt,
+				Optional:         true,
+				ValidateDiagFunc: validation.ToDiagFunc(validation.IntAtLeast(0)),
+				Description:      "Maximum size quota for this bucket",
 			},
 			"max_objects": {
-				Type:        schema.TypeInt,
-				Optional:    true,
-				Description: "Maximum number of objects quota for this bucket",
+				Type:             schema.TypeInt,
+				Optional:         true,
+				ValidateDiagFunc: validation.ToDiagFunc(validation.IntAtLeast(0)),
+				Description:      "Maximum number of objects quota for this bucket",
 			},
 			"website_access_enabled": {
 				Type:        schema.TypeBool,
@@ -72,6 +76,30 @@ func resourceGarageBucket() *schema.Resource {
 			},
 		},
 	}
+}
+
+// checkWebsiteDocuments rejects documents that Garage would never receive, which
+// would otherwise show as a change on every plan.
+func checkWebsiteDocuments(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	if !d.NewValueKnown("website_access_enabled") || d.Get("website_access_enabled").(bool) {
+		return nil
+	}
+
+	raw := d.GetRawConfig()
+
+	for _, name := range []string{"website_access_index_document", "website_access_error_document"} {
+		configured := !raw.IsNull() && !raw.GetAttr(name).IsNull()
+		// Diffs built without a raw configuration, as in tests, only have values.
+		if raw.IsNull() {
+			_, configured = d.GetOk(name)
+		}
+
+		if configured {
+			return fmt.Errorf("%s needs website_access_enabled = true", name)
+		}
+	}
+
+	return nil
 }
 
 func resourceGarageBucketCreate(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
