@@ -26,7 +26,7 @@ func fakeBucket(t *testing.T, update *string) *GarageClient {
 		_, _ = io.WriteString(w, `{"id":"b","created":"2026-01-01T00:00:00Z","globalAliases":["added-elsewhere","mine"],`+
 			`"websiteAccess":false,"keys":[],"objects":0,"bytes":0,"unfinishedUploads":0,"unfinishedMultipartUploads":0,`+
 			`"unfinishedMultipartUploadParts":0,"unfinishedMultipartUploadBytes":0,"quotas":{"maxSize":null,"maxObjects":null},`+
-			`"lifecycleRules":[{"id":"abort-uploads","status":"Enabled","abortIncompleteMultipartUpload":{"daysAfterInitiation":3}}]}`)
+			`"lifecycleRules":[{"ID":"abort-uploads","Status":"Enabled","AbortIncompleteMultipartUpload":{"DaysAfterInitiation":3}}]}`)
 	}))
 	t.Cleanup(srv.Close)
 
