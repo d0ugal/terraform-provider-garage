@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"testing"
@@ -149,6 +150,59 @@ func TestGarageLifecycle(t *testing.T) {
 
 		if len(b.LifecycleRules) != 0 {
 			t.Errorf("lifecycle rules remain: %v", b.LifecycleRules)
+		}
+	})
+
+	t.Run("downgrade and destroy revoke permissions", func(t *testing.T) {
+		b, err := apply(ctx, t, resourceGarageBucket(), nil, map[string]interface{}{"global_alias": "perms-" + run}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		k, err := apply(ctx, t, resourceGarageKey(), nil, map[string]interface{}{"name": "perms"}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		granted := func() string {
+			info, _, err := c.Client.AccessKeyAPI.GetKeyInfo(ctx).Id(k.ID).Execute()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, x := range info.Buckets {
+				p := x.Permissions
+				return fmt.Sprintf("read=%t write=%t owner=%t", p.GetRead(), p.GetWrite(), p.GetOwner())
+			}
+
+			return "none"
+		}
+
+		r := resourceGarageBucketKey()
+		cfg := map[string]interface{}{"bucket_id": b.ID, "access_key_id": k.ID, "read": true, "write": true, "owner": true}
+
+		s, err := apply(ctx, t, r, nil, cfg, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cfg["write"], cfg["owner"] = false, false
+
+		s, err = apply(ctx, t, r, s, cfg, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got, want := granted(), "read=true write=false owner=false"; got != want {
+			t.Errorf("after downgrade: %s, want %s", got, want)
+		}
+
+		if _, diags := r.Apply(ctx, s, &terraform.InstanceDiff{Destroy: true}, c); diags.HasError() {
+			t.Fatal(diags[0].Summary)
+		}
+
+		if got := granted(); got != "none" {
+			t.Errorf("after destroy: %s, want none", got)
 		}
 	})
 }
