@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.0.0](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.49...v1.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* garage_bucket.id is read-only, max_size, max_objects and expiration_days cannot be negative, website documents need website_access_enabled = true, and the provider scheme must be http or https.
+* permissions set to false are now revoked, and destroying garage_bucket_key now removes the key's access to the bucket.
+* destroying garage_bucket now deletes the bucket in Garage. Garage refuses to delete a bucket that still holds objects.
+* destroying garage_key now deletes the key in Garage.
+
+### Bug Fixes
+
+* delete and rename access keys in Garage ([dc9dd8a](https://github.com/d0ugal/terraform-provider-garage/commit/dc9dd8a59a774688ec0732bbe46db1f300ad6e5d))
+* delete buckets, rename aliases and apply expiration_days ([019a0f6](https://github.com/d0ugal/terraform-provider-garage/commit/019a0f6892545aa87f0d6564d01e496d5a7110c9))
+* keep lifecycle rules and aliases that Terraform does not manage ([b277956](https://github.com/d0ugal/terraform-provider-garage/commit/b277956cd059eeb35a4cde30ad6b8104e6d38ed4))
+* read the secret of an imported key ([3757151](https://github.com/d0ugal/terraform-provider-garage/commit/3757151cca0d3455674b1033f8bf4c597d53148c))
+* reject configuration that was silently ignored ([b32d8f9](https://github.com/d0ugal/terraform-provider-garage/commit/b32d8f991428fec4b6c11a7c5ceea4d4e3192309))
+* revoke bucket key permissions on downgrade and destroy ([2ff2d72](https://github.com/d0ugal/terraform-provider-garage/commit/2ff2d720fed289855213680328b72b6f0318c193))
+
 ## [0.2.49](https://github.com/d0ugal/terraform-provider-garage/compare/v0.2.48...v0.2.49) (2026-12-21)
 
 
