@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	garage "git.deuxfleurs.fr/garage-sdk/garage-admin-sdk-golang"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -244,7 +245,9 @@ func resourceGarageBucketRead(ctx context.Context, d *schema.ResourceData, m int
 		return diag.FromErr(err)
 	}
 
-	if len(bucket.GlobalAliases) > 0 {
+	// A bucket can hold several global aliases. Keep the managed one while the
+	// bucket still has it, so one added elsewhere is not mistaken for a rename.
+	if len(bucket.GlobalAliases) > 0 && !slices.Contains(bucket.GlobalAliases, d.Get("global_alias").(string)) {
 		if err := d.Set("global_alias", bucket.GlobalAliases[0]); err != nil {
 			return diag.FromErr(err)
 		}
@@ -355,9 +358,24 @@ func resourceGarageBucketDelete(ctx context.Context, d *schema.ResourceData, m i
 // expirationRuleID identifies the lifecycle rule managed by expiration_days.
 const expirationRuleID = "expire-after-days"
 
-// setBucketExpiration replaces the bucket's lifecycle rules. Zero days removes them.
+// setBucketExpiration sets the rule managed by expiration_days, leaving any other
+// lifecycle rule on the bucket as it is. Zero days removes the managed rule.
 func setBucketExpiration(ctx context.Context, client *GarageClient, bucketID string, days int) error {
+	// Garage only replaces the whole list, so read the other rules to send back.
+	bucket, getResp, err := client.Client.BucketAPI.GetBucketInfo(ctx).Id(bucketID).Execute()
+	closeBody(getResp)
+
+	if err != nil {
+		return fmt.Errorf("failed to read lifecycle rules: %w", err)
+	}
+
 	rules := []garage.LifecycleRule{}
+
+	for _, rule := range bucket.LifecycleRules {
+		if id, _ := rule.ID.(string); id != expirationRuleID {
+			rules = append(rules, rule)
+		}
+	}
 
 	if days > 0 {
 		expiration := garage.NewLifecycleExpiration()
