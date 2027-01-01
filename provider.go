@@ -6,16 +6,19 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 func Provider() *schema.Provider {
 	return &schema.Provider{
 		Schema: map[string]*schema.Schema{
 			"scheme": {
-				Type:        schema.TypeString,
-				Optional:    true,
-				Default:     "http",
-				Description: "The scheme to use for the Garage admin API",
+				Type:     schema.TypeString,
+				Optional: true,
+				Default:  "http",
+
+				ValidateDiagFunc: validation.ToDiagFunc(validation.StringInSlice([]string{"http", "https"}, false)),
+				Description:      "The scheme to use for the Garage admin API",
 			},
 			"host": {
 				Type:        schema.TypeString,

@@ -1,6 +1,6 @@
 # Terraform Provider for Garage
 
-A lightweight Terraform provider for Garage storage using the v1 admin API.
+A lightweight Terraform provider for Garage storage using the v2 admin API.
 
 [![CI](https://github.com/d0ugal/terraform-provider-garage/actions/workflows/ci.yml/badge.svg)](https://github.com/d0ugal/terraform-provider-garage/actions/workflows/ci.yml)
 
@@ -24,7 +24,7 @@ terraform {
   required_providers {
     garage = {
       source  = "d0ugal/garage"
-      version = "0.0.1"
+      version = "~> 1.0"
     }
   }
 }
@@ -60,6 +60,13 @@ resource "garage_bucket_key" "loki_access" {
   owner         = false
 }
 ```
+
+## Upgrading to 1.0
+
+- `terraform destroy` now really deletes keys and buckets, and removes a `garage_bucket_key` grant. Garage refuses to delete a bucket that still holds objects.
+- A permission set to `false` is now revoked. Review the first plan: a key may lose access it holds today.
+- Grants destroyed with an earlier version are still in Garage. Check them with `garage key info <key>`.
+- `garage_bucket.id` is read-only, quotas and `expiration_days` cannot be negative, the website documents need `website_access_enabled = true`, and `scheme` must be `http` or `https`.
 
 ## Installation
 
