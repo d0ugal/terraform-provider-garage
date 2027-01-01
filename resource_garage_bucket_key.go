@@ -74,30 +74,65 @@ func resourceGarageBucketKeyCreate(ctx context.Context, d *schema.ResourceData, 
 	client := m.(*GarageClient)
 	bucketID := d.Get("bucket_id").(string)
 	keyID := d.Get("access_key_id").(string)
+
+	if err := setBucketKeyPermissions(ctx, client, d); err != nil {
+		return diag.FromErr(err)
+	}
+
+	d.SetId(fmt.Sprintf("%s/%s", bucketID, keyID))
+
+	return resourceGarageBucketKeyRead(ctx, d, m)
+}
+
+// setBucketKeyPermissions makes the key's permissions on the bucket match the
+// configuration. Garage's Allow and Deny calls each act only on the flags that
+// are true, so granting and revoking are separate requests. Revoking goes first,
+// so the key never holds more than it did before or will after.
+func setBucketKeyPermissions(ctx context.Context, client *GarageClient, d *schema.ResourceData) error {
+	bucketID := d.Get("bucket_id").(string)
+	keyID := d.Get("access_key_id").(string)
 	read := d.Get("read").(bool)
 	write := d.Get("write").(bool)
 	owner := d.Get("owner").(bool)
+
+	if !read || !write || !owner {
+		resp, err := denyBucketKey(ctx, client, bucketID, keyID, !read, !write, !owner)
+		if err != nil {
+			return fmt.Errorf("failed to revoke bucket key permissions: %w", err)
+		}
+
+		closeBody(resp)
+	}
+
+	if !read && !write && !owner {
+		return nil
+	}
 
 	perms := garage.NewApiBucketKeyPerm()
 	perms.SetRead(read)
 	perms.SetWrite(write)
 	perms.SetOwner(owner)
 
-	updateReq := garage.NewBucketKeyPermChangeRequest(keyID, bucketID, *perms)
+	_, resp, err := client.Client.PermissionAPI.AllowBucketKey(ctx).Body(*garage.NewBucketKeyPermChangeRequest(keyID, bucketID, *perms)).Execute()
+	closeBody(resp)
 
-	_, resp, err := client.Client.PermissionAPI.AllowBucketKey(ctx).Body(*updateReq).Execute()
 	if err != nil {
-		return diag.FromErr(fmt.Errorf("failed to update bucket key permissions: %w", err))
+		return fmt.Errorf("failed to grant bucket key permissions: %w", err)
 	}
-	defer func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	}()
 
-	d.SetId(fmt.Sprintf("%s/%s", bucketID, keyID))
+	return nil
+}
 
-	return resourceGarageBucketKeyRead(ctx, d, m)
+// denyBucketKey revokes the permissions passed as true.
+func denyBucketKey(ctx context.Context, client *GarageClient, bucketID, keyID string, read, write, owner bool) (*http.Response, error) {
+	perms := garage.NewApiBucketKeyPerm()
+	perms.SetRead(read)
+	perms.SetWrite(write)
+	perms.SetOwner(owner)
+
+	_, resp, err := client.Client.PermissionAPI.DenyBucketKey(ctx).Body(*garage.NewBucketKeyPermChangeRequest(keyID, bucketID, *perms)).Execute()
+
+	return resp, err
 }
 
 func resourceGarageBucketKeyRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
@@ -146,7 +181,12 @@ func resourceGarageBucketKeyRead(ctx context.Context, d *schema.ResourceData, m 
 		}
 	}
 
-	// Key doesn't have permissions on this bucket
+	// Garage does not list a bucket the key has no permissions on. That is what
+	// was asked for if every permission is false; otherwise the grant is gone.
+	if !d.Get("read").(bool) && !d.Get("write").(bool) && !d.Get("owner").(bool) {
+		return nil
+	}
+
 	d.SetId("")
 
 	return nil
@@ -154,28 +194,10 @@ func resourceGarageBucketKeyRead(ctx context.Context, d *schema.ResourceData, m 
 
 func resourceGarageBucketKeyUpdate(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	client := m.(*GarageClient)
-	bucketID := d.Get("bucket_id").(string)
-	keyID := d.Get("access_key_id").(string)
-	read := d.Get("read").(bool)
-	write := d.Get("write").(bool)
-	owner := d.Get("owner").(bool)
 
-	perms := garage.NewApiBucketKeyPerm()
-	perms.SetRead(read)
-	perms.SetWrite(write)
-	perms.SetOwner(owner)
-
-	updateReq := garage.NewBucketKeyPermChangeRequest(keyID, bucketID, *perms)
-
-	_, resp, err := client.Client.PermissionAPI.AllowBucketKey(ctx).Body(*updateReq).Execute()
-	if err != nil {
-		return diag.FromErr(fmt.Errorf("failed to update bucket key permissions: %w", err))
+	if err := setBucketKeyPermissions(ctx, client, d); err != nil {
+		return diag.FromErr(err)
 	}
-	defer func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	}()
 
 	return resourceGarageBucketKeyRead(ctx, d, m)
 }
@@ -185,23 +207,10 @@ func resourceGarageBucketKeyDelete(ctx context.Context, d *schema.ResourceData, 
 	bucketID := d.Get("bucket_id").(string)
 	keyID := d.Get("access_key_id").(string)
 
-	// Remove all permissions by denying them
-	perms := garage.NewApiBucketKeyPerm()
-	perms.SetRead(false)
-	perms.SetWrite(false)
-	perms.SetOwner(false)
-
-	updateReq := garage.NewBucketKeyPermChangeRequest(keyID, bucketID, *perms)
-
-	_, resp, err := client.Client.PermissionAPI.DenyBucketKey(ctx).Body(*updateReq).Execute()
-	if err != nil {
+	resp, err := denyBucketKey(ctx, client, bucketID, keyID, true, true, true)
+	if err := deleteError(resp, err); err != nil {
 		return diag.FromErr(fmt.Errorf("failed to remove bucket key permissions: %w", err))
 	}
-	defer func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	}()
 
 	d.SetId("")
 

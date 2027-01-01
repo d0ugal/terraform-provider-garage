@@ -38,3 +38,10 @@ func deleteError(resp *http.Response, err error) error {
 
 	return err
 }
+
+// closeBody closes a response body, if there is one.
+func closeBody(resp *http.Response) {
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+}
