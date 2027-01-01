@@ -32,7 +32,7 @@ func resourceGarageKey() *schema.Resource {
 				Type:        schema.TypeString,
 				Computed:    true,
 				Sensitive:   true,
-				Description: "The secret access key (only available on create)",
+				Description: "The secret access key",
 			},
 		},
 	}
@@ -77,7 +77,10 @@ func resourceGarageKeyRead(ctx context.Context, d *schema.ResourceData, m interf
 	client := m.(*GarageClient)
 	keyID := d.Id()
 
-	key, resp, err := client.Client.AccessKeyAPI.GetKeyInfo(ctx).Id(keyID).Execute()
+	// An imported key has no secret yet, so ask Garage for it
+	needSecret := d.Get("secret_access_key").(string) == ""
+
+	key, resp, err := client.Client.AccessKeyAPI.GetKeyInfo(ctx).Id(keyID).ShowSecretKey(needSecret).Execute()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusNotFound {
 			d.SetId("")
@@ -99,7 +102,12 @@ func resourceGarageKeyRead(ctx context.Context, d *schema.ResourceData, m interf
 	if err := d.Set("name", key.Name); err != nil {
 		return diag.FromErr(err)
 	}
-	// Note: secret_access_key is not available on read, only on create
+
+	if secret := key.SecretAccessKey.Get(); needSecret && secret != nil {
+		if err := d.Set("secret_access_key", *secret); err != nil {
+			return diag.FromErr(err)
+		}
+	}
 
 	return nil
 }
